@@ -41,66 +41,113 @@ namespace ThePornDB.Helpers.Utils
 
         public static async Task<HTTPResponse> Request(string url, HttpMethod method, HttpContent param, IDictionary<string, string> headers, IDictionary<string, string> cookies, CancellationToken cancellationToken)
         {
-            var result = new HTTPResponse()
+            var result = new HTTPResponse
             {
                 IsOK = false,
             };
 
-            if (method == null)
-            {
-                method = HttpMethod.Get;
-            }
+            method ??= HttpMethod.Get;
 
-            var request = new HttpRequestMessage(method, new Uri(url));
+            var uri = new Uri(url);
 
-            Logger.Debug(string.Format(CultureInfo.InvariantCulture, "Requesting {1} \"{0}\"", request.RequestUri.AbsoluteUri, method.Method));
+            Logger.Debug(string.Format(CultureInfo.InvariantCulture, "Requesting {1} \"{0}\"", uri.AbsoluteUri, method.Method));
 
-            request.Headers.TryAddWithoutValidation("User-Agent", Consts.UserAgent);
+            byte[] contentBytes = null;
+            List<KeyValuePair<string, string[]>> contentHeaders = null;
 
             if (param != null)
             {
-                request.Content = param;
-            }
+#if __EMBY__
+                contentBytes = await param.ReadAsByteArrayAsync().ConfigureAwait(false);
+#else
+                contentBytes = await param.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+#endif
 
-            if (headers != null)
-            {
-                foreach (var header in headers)
-                {
-                    request.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                }
+                contentHeaders = param.Headers.Select(h => new KeyValuePair<string, string[]>(h.Key, h.Value.ToArray())).ToList();
             }
 
             if (cookies != null)
             {
                 foreach (var cookie in cookies)
                 {
-                    CookieContainer.Add(request.RequestUri, new Cookie(cookie.Key, cookie.Value));
+                    CookieContainer.Add(uri, new Cookie(cookie.Key, cookie.Value));
                 }
             }
 
-            HttpResponseMessage response = null;
-            try
-            {
-                response = await Http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception e)
-            {
-                Logger.Error($"Request error: {e.Message}");
-            }
+            const int maxAttempts = 5;
 
-            if (response != null)
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                result.IsOK = response.IsSuccessStatusCode;
-                result.StatusCode = response.StatusCode;
+                cancellationToken.ThrowIfCancellationRequested();
+
+                using (var request = new HttpRequestMessage(method, uri))
+                {
+                    request.Headers.TryAddWithoutValidation("User-Agent", Consts.UserAgent);
+
+                    if (headers != null)
+                    {
+                        foreach (var header in headers)
+                        {
+                            request.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                        }
+                    }
+
+                    if (contentBytes != null)
+                    {
+                        request.Content = new ByteArrayContent(contentBytes);
+
+                        foreach (var header in contentHeaders)
+                        {
+                            request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                        }
+                    }
+
+                    HttpResponseMessage response = null;
+
+                    try
+                    {
+                        response = await Http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Error($"Request error: {e.Message}");
+                        return result;
+                    }
+
+                    using (response)
+                    {
+                        bool shouldRetry = response.StatusCode == HttpStatusCode.TooManyRequests || response.StatusCode == HttpStatusCode.InternalServerError || response.StatusCode == HttpStatusCode.BadGateway || response.StatusCode == HttpStatusCode.ServiceUnavailable || response.StatusCode == HttpStatusCode.GatewayTimeout;
+                        if (shouldRetry && attempt < maxAttempts)
+                        {
+                            var delay = response.StatusCode == HttpStatusCode.TooManyRequests ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(Math.Min(30, Math.Pow(2, attempt - 1)));
+
+                            Logger.Debug(string.Format(CultureInfo.InvariantCulture, "HTTP {0}. Retry {1}/{2} after {3} seconds.", (int)response.StatusCode, attempt, maxAttempts - 1, delay.TotalSeconds));
+                            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+
+                            continue;
+                        }
+
+                        result.IsOK = response.IsSuccessStatusCode;
+                        result.StatusCode = response.StatusCode;
+
 #if __EMBY__
-                result.Content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                result.ContentStream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                        result.Content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        result.ContentStream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
 #else
-                result.Content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                result.ContentStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                        result.Content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                        result.ContentStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
 #endif
-                result.Headers = response.Headers;
-                result.Cookies = CookieContainer.GetCookies(request.RequestUri).Cast<Cookie>();
+
+                        result.Headers = response.Headers;
+                        result.Cookies = CookieContainer.GetCookies(uri).Cast<Cookie>();
+
+                        return result;
+                    }
+                }
             }
 
             return result;
