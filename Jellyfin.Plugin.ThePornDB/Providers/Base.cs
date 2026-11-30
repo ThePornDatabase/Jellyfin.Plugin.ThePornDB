@@ -26,7 +26,7 @@ namespace ThePornDB.Providers
     {
         private static readonly char[] Separator = new[] { ' ' };
 
-        public static (string prefixID, string searchURL, string sceneURL) GetSettings(SceneType sceneType)
+        public static (string PrefixID, string SearchURL, string SceneURL) GetSettings(SceneType sceneType)
         {
             string prefixID = string.Empty,
                 searchURL = string.Empty,

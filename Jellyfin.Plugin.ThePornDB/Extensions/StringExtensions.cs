@@ -20,7 +20,7 @@ internal static class StringExtensions
                 var closingIndex = str[attributeEnd..].IndexOf(']');
                 if (closingIndex > 1)
                 {
-                    return str[(attributeEnd + 1) .. (attributeEnd + closingIndex)].Trim().ToString();
+                    return str[(attributeEnd + 1)..(attributeEnd + closingIndex)].Trim().ToString();
                 }
             }
 
