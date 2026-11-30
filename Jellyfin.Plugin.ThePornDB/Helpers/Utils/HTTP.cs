@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using ComposableAsync;
@@ -123,9 +124,24 @@ namespace ThePornDB.Helpers.Utils
                         bool shouldRetry = response.StatusCode == HttpStatusCode.TooManyRequests || response.StatusCode == HttpStatusCode.InternalServerError || response.StatusCode == HttpStatusCode.BadGateway || response.StatusCode == HttpStatusCode.ServiceUnavailable || response.StatusCode == HttpStatusCode.GatewayTimeout;
                         if (shouldRetry && attempt < maxAttempts)
                         {
-                            var delay = response.StatusCode == HttpStatusCode.TooManyRequests ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(Math.Min(30, Math.Pow(2, attempt - 1)));
+                            var delay = TimeSpan.FromSeconds(Math.Min(60, 10 * Math.Pow(2, attempt - 1)));
+                            if (response.StatusCode == HttpStatusCode.TooManyRequests || response.StatusCode == HttpStatusCode.ServiceUnavailable)
+                            {
+                                var retryAfter = response.Headers.RetryAfter;
+                                if (retryAfter?.Delta is TimeSpan retryAfterDelta)
+                                {
+                                    delay = retryAfterDelta;
+                                }
+                                else if (retryAfter?.Date is DateTimeOffset retryAfterDate)
+                                {
+                                    delay = retryAfterDate - DateTimeOffset.UtcNow;
+                                }
+                            }
 
-                            Logger.Debug(string.Format(CultureInfo.InvariantCulture, "HTTP {0}. Retry {1}/{2} after {3} seconds.", (int)response.StatusCode, attempt, maxAttempts - 1, delay.TotalSeconds));
+                            delay = TimeSpan.FromSeconds(Math.Clamp(delay.TotalSeconds, 0, 60));
+                            delay = TimeSpan.FromMilliseconds(delay.TotalMilliseconds * ((Random.NextDouble() * 0.2) + 1.0));
+
+                            Logger.Debug(string.Format(CultureInfo.InvariantCulture, "HTTP {0}. Retry {1}/{2} after {3:F2} seconds.", (int)response.StatusCode, attempt, maxAttempts - 1, delay.TotalSeconds));
                             await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
 
                             continue;
@@ -135,11 +151,13 @@ namespace ThePornDB.Helpers.Utils
                         result.StatusCode = response.StatusCode;
 
 #if __EMBY__
-                        result.Content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                        result.ContentStream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                        var requestContentBytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                        result.Content = Encoding.UTF8.GetString(contentBytes);
+                        result.ContentStream = new MemoryStream(contentBytes);
 #else
-                        result.Content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                        result.ContentStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                        var requestContentBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                        result.Content = Encoding.UTF8.GetString(contentBytes);
+                        result.ContentStream = new MemoryStream(contentBytes);
 #endif
 
                         result.Headers = response.Headers;
