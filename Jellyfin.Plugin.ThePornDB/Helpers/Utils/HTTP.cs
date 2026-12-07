@@ -151,13 +151,9 @@ namespace ThePornDB.Helpers.Utils
                         result.StatusCode = response.StatusCode;
 
 #if __EMBY__
-                        var requestContentBytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-                        result.Content = Encoding.UTF8.GetString(contentBytes);
-                        result.ContentStream = new MemoryStream(contentBytes);
+                        result.Content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
 #else
-                        var requestContentBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-                        result.Content = Encoding.UTF8.GetString(contentBytes);
-                        result.ContentStream = new MemoryStream(contentBytes);
+                        result.Content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 #endif
 
                         result.Headers = response.Headers;
@@ -183,8 +179,6 @@ namespace ThePornDB.Helpers.Utils
         internal struct HTTPResponse
         {
             public string Content { get; set; }
-
-            public Stream ContentStream { get; set; }
 
             public bool IsOK { get; set; }
 
