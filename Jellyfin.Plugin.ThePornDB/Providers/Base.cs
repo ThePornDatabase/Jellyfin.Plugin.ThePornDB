@@ -13,6 +13,11 @@ using ThePornDB.Configuration;
 using ThePornDB.Helpers;
 using ThePornDB.Helpers.Utils;
 
+#if __EMBY__
+#else
+using Jellyfin.Data.Enums;
+#endif
+
 namespace ThePornDB.Providers
 {
     public enum SceneType
@@ -311,10 +316,11 @@ namespace ThePornDB.Providers
                         { "{title}", result.Item.Name },
                         { "{studio}", result.Item.Studios.First() },
                         { "{studios}", string.Join(", ", result.Item.Studios) },
-                        { "{actors}", string.Join(", ", result.People.Select(o => o.Name)) },
 #if __EMBY__
+                        { "{actors}", string.Join(", ", result.People.Where(o => o.Type == PersonType.Actor).Select(o => o.Name)) },
                         { "{release_date}", result.Item.PremiereDate.HasValue ? result.Item.PremiereDate.Value.DateTime.ToString("yyyy-MM-dd") : string.Empty },
 #else
+                        { "{actors}", string.Join(", ", result.People.Where(o => o.Type == PersonKind.Actor).Select(o => o.Name)) },
                         { "{release_date}", result.Item.PremiereDate.HasValue ? result.Item.PremiereDate.Value.ToString("yyyy-MM-dd") : string.Empty },
 #endif
                     };
